@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Roll.app into ./build
+# Builds build/Roll.app, or the path in ROLL_APP. Signed for this Mac only; see release.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -15,7 +15,7 @@ if [ ! -f Resources/Roll.icns ] || [ "${1:-}" = "--icon" ]; then
   done; wait
   iconutil -c icns "$tmp/Roll.iconset" -o Resources/Roll.icns
 fi
-app=build/Roll.app
+app=${ROLL_APP:-build/Roll.app}
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/Roll"
 strip -S -x "$app/Contents/MacOS/Roll" 2>/dev/null   # no debug paths from this Mac

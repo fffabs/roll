@@ -13,9 +13,7 @@ synthesized when the app starts.
 Download **Roll.zip** from the [latest release](https://github.com/fffabs/roll/releases/latest),
 unzip it and move Roll to Applications. It needs macOS 15 or later on Apple silicon.
 
-The app isn't notarized by Apple, so macOS blocks it the first time. Try to open it once, then go
-to System Settings > Privacy & Security and choose **Open Anyway**. If you'd rather not, build it
-yourself with the steps below.
+The app is signed and notarized by Apple.
 
 ## Use it
 
@@ -34,6 +32,7 @@ Everything torn off is kept under *Torn Sheets* in the menu bar (last 30), in
 You need Xcode with its Metal toolchain.
 
     scripts/build.sh            # build/Roll.app
+    scripts/release.sh          # signed and notarized zip, with your own Developer ID
     scripts/test.sh             # unit tests
     scripts/soak.sh             # random sessions without a window
     build/Roll.app/Contents/MacOS/Roll --selftest /tmp/roll   # drives a real window for ~20 s
