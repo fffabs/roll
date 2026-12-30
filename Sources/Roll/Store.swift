@@ -14,6 +14,12 @@ struct TornSheet: Codable, Identifiable {
         let line = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? "Blank sheet"
         return line.count > 38 ? line.prefix(36).trimmingCharacters(in: .whitespaces) + "…" : line
     }
+    var fileName: String {
+        let s = title.components(separatedBy: CharacterSet(charactersIn: "/:\\\""))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return s.isEmpty ? "Sheet" : s
+    }
 }
 
 /// Settings, the draft on the roll, and torn sheets.
@@ -60,5 +66,22 @@ struct TornSheet: Codable, Identifiable {
         torn.removeAll { $0.text == s.text }
         torn.insert(s, at: 0); torn = Array(torn.prefix(Store.keep)); save()
     }
+    /// Puts a sheet in the Trash as a text file and forgets it here. It can be put back from the Trash.
+    /// If that fails the sheet stays in Torn Sheets.
+    func trash(_ text: String) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let title = TornSheet(text: text, sheets: 1, pen: "", index: 0).fileName
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Roll-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = dir.appendingPathComponent(title + ".txt")
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            try recycle(file)
+            torn.removeAll { $0.text == text }; save()
+        } catch { NSLog("Roll could not move a sheet to the Trash: \(error.localizedDescription)") }
+    }
+    /// Tests replace this so nothing lands in your Trash.
+    var recycle: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     func clearTorn() { torn = []; save() }
 }

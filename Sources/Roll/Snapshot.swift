@@ -52,12 +52,13 @@ import simd
         if !opts.contains("blank") { write(opts.contains("long") ? String(repeating: sample + "\n", count: 4) : sample) }
         stage.harvest = { let t = (ink.text, ink.carbonCopy()); stage.inkTexture = nil; return t }
         func run(_ t: Float) { for _ in 0..<Int(t * 60) { stage.advance(1 / 60) } }
-        run(0.5)
+        run(stage.notch != nil && !stage.hovering ? 2.5 : 0.5)
         var torn: Loose?
         stage.emit = { if case .tore(let l) = $0 { torn = l } }
         func t(_ prefix: String) -> Float? { opts.first { $0.hasPrefix(prefix + "=") }.flatMap { Float($0.dropFirst(prefix.count + 1)) } }
         if let d = t("pull") {
             // A hand pulling straight down from the closed roll.
+            stage.hovering = true; run(0.6)
             let a = stage.toStage([stage.paperX + 120, -20]); stage.pointerDown(a)
             for i in 0..<18 { stage.pointerMoved(a - [Float(i) * 1.5, d * Float(i) / 17]); run(1 / 60) }
         }
@@ -71,6 +72,7 @@ import simd
         if let w = t("auto") { stage.tearOff(); run(w) }
         if let l = torn {
             if let w = t("fold") { stage.dismiss(l, .copy, towards: [860, 750]); run(w) }
+            if let w = t("bin") { stage.bin(l, at: [640, 24]); run(w) }
             if let w = t("crumple") { stage.toss(l); run(w) }
         }
         let full = CGRect(x: 0, y: 0, width: 900, height: 760)
@@ -146,7 +148,13 @@ import simd
                 for i in 1...n { stage.pointerMoved(a + d * Float(i) / Float(n)); stage.advance(1 / 120); steps += 2 }
                 stage.pointerUp(a + d)
             }
-            hand(stage.toStage([stage.paperX + 124, -18]), [rnd(-150, 150), -rnd(120, 700)], rnd(0.1, 0.9)); rest("pull")
+            if stage.notch != nil {
+                rest("tucking away")
+                if stage.length.value > Stage.hidden { fail("paper shows at rest") }
+                stage.hovering = true; rest("reach for the notch")
+                if stage.paperRect.minY > CGFloat(stage.postY) - 20 { fail("no tab to grab") }
+            }
+            hand(stage.toStage([stage.paperX + 124, -18]), [rnd(-150, 150), -rnd(120, 700)], rnd(0.1, 0.9)); stage.hovering = false; rest("pull")
             if stage.sheetsOut == 0 { stage.open(2); rest("open") }
             hand(stage.toStage([stage.paperX + rnd(20, 230), stage.y(at: rnd(8, 60))]), [stage.inward * rnd(-60, 60), rnd(-30, 30)], 0.3); rest("half tear")
             if stage.isWritable {
@@ -156,7 +164,7 @@ import simd
             if let l = stage.loose.last { hand(l.center + [40, 30], [rnd(-900, 900), rnd(-600, 600)], rnd(0.05, 0.6)); rest("throw") }
             stage.open(1); rest("reopen"); stage.tearOff(); stage.advance(0.05); rest("tear off")
             torn += count + free
-            for (i, l) in stage.loose.enumerated() { i % 2 == 0 ? stage.toss(l) : stage.dismiss(l, .copy, towards: [800, 1100]) }
+            for (i, l) in stage.loose.enumerated() { i % 3 == 0 ? stage.toss(l) : i % 3 == 1 ? stage.bin(l, at: [1600, 30]) : stage.dismiss(l, .copy, towards: [800, 1100]) }
             rest("leave"); if !stage.loose.isEmpty { fail("sheet never left") }
             stage.changeRoll(); if round % 2 == 0 { rest("new roll") } else { stage.advance(0.3) }
             // Switching while paper is out, or while a roll is still sliding on.

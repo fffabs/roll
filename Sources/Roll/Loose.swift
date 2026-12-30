@@ -33,6 +33,8 @@ import simd
     /// Where the sheet wants to drift when nobody holds it.
     var home: SIMD2<Float>?
     var asleep = false
+    /// Set when it was dropped on the Trash: the ball goes in there instead of on the floor.
+    var bin: SIMD2<Float>?
 
     private var age: Float = 0, quiet: Float = 0
     private var start: [SIMD3<Float>] = []
@@ -209,8 +211,12 @@ import simd
 
     private func crumple(_ t: Float, _ dt: Float, _ stage: CGRect) {
         let e = pow(smooth(0, 0.42, t), 0.8)
-        let radius = 17 + 7 * Float(sheets).squareRoot()
-        if t > 0.40 {
+        var radius = 17 + 7 * Float(sheets).squareRoot(), gone: Float = 0
+        if let bin {
+            gone = smooth(0.34, 0.62, t); radius *= mix(1, 0.3, gone)
+            let c = startCenter + (bin - startCenter) * smooth(0, 0.62, t)
+            ball = SIMD3(c.x, c.y + 46 * sin(.pi * gone), 60); ballSpin += 7 * dt
+        } else if t > 0.40 {
             ballV.y -= 3100 * dt
             ball += ballV * dt
             ballSpin += (ballV.x * -0.012 + 5) * dt
@@ -238,8 +244,8 @@ import simd
             cloth.pos[i] = (ball + b) * (1 - max(0, local)) + from * max(0, local)
         } }
         facet = smooth(0.02, 0.2, t) * 0.92
-        opacity = 1 - smooth(1.55, 1.95, t)
-        finished = t > 1.95
+        opacity = bin == nil ? 1 - smooth(1.55, 1.95, t) : 1 - smooth(0.58, 0.68, t)
+        finished = t > (bin == nil ? 1.95 : 0.7)
     }
     var onBounce: (() -> Void)?
 }

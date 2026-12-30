@@ -35,8 +35,8 @@ struct Notch: Equatable {
 
     static let gap: Float = 26, post: Float = 5, shear: Float = 0.32
     static let idleZoom: Float = 0.36, hoverZoom: Float = 0.40
-    /// At the notch only a tab of paper shows. It slides out a little to meet your hand.
-    static let tabZoom: Float = 0.56, tabPeek: Float = 16, tuck: Float = 10
+    /// At the notch the paper stays tucked away until the pointer gets there, then a tab slides out.
+    static let tabZoom: Float = 0.56, tabPeek: Float = 16, tuck: Float = 10, hidden: Float = 4
 
     // Set by the window.
     var frame = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -81,6 +81,8 @@ struct Notch: Equatable {
     private var changing: Float?
     private var rollShift = SIMD2<Float>(0, 0), rollAlpha: Float = 1
     private var scrolling = false
+    /// Seconds the tab stays out after the pointer has left the notch.
+    private var linger: Float = 0
 
     var awake = true
     var postY: Float = 700
@@ -150,15 +152,26 @@ struct Notch: Equatable {
         return false
     }
 
+    /// The notch itself, up to the edge of the display.
+    private var notchRect: CGRect {
+        guard let n = notch else { return .zero }
+        return CGRect(x: CGFloat(n.midX - n.width / 2), y: CGFloat(postY), width: CGFloat(n.width), height: frame.height - CGFloat(postY) + 2)
+    }
+    /// Where the tab can be grabbed. While it slides out it already counts as being there.
+    private var tabRect: CGRect {
+        let out = hovering ? lip + Stage.tabPeek : length.value
+        guard out > lip * 0.4 else { return .zero }
+        let r = rect(paperX, axisY - out, paperX + PaperSpec.width, axisY).insetBy(dx: -10, dy: -12)
+        return CGRect(x: r.minX, y: r.minY, width: r.width, height: frame.height - r.minY + 2)
+    }
+
     enum Hit { case none, paper(u: Float, s: Float), roll, metal, loose(Loose) }
     func hit(_ p: SIMD2<Float>) -> Hit {
         let cg = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
         if let l = loose.last(where: { $0.contains(p) }) { return .loose(l) }
         let q = toRoll(p)
         if notch != nil, sheetsOut == 0 {
-            // Generous, and all the way up: throw the pointer at the notch and pull.
-            var r = paperRect.insetBy(dx: -10, dy: -12); r.size.height = max(r.height, frame.height - r.minY)
-            return r.contains(cg) ? .roll : .none
+            return tabRect.contains(cg) || notchRect.contains(cg) ? .roll : .none
         }
         if !isEmpty, paperRect.insetBy(dx: -6, dy: -8).contains(cg), sheetsOut > 0 || hang == .over {
             let s = q.y - y(at: 0)
@@ -213,6 +226,7 @@ struct Notch: Equatable {
             remaining = PaperSpec.sheetsPerRoll; emit(.rollChanged)
         }
         sheetsOut = min(sheetsOut, limit)
+        linger = notch == nil ? 0 : 1.2                       // shows you where the paper went
         zoom.target = sheetsOut > 0 ? 1 : restZoom
         length.snap(max(4, lip + Float(sheetsOut) * PaperSpec.sheet)); rebuildCloth(); awake = true
     }
@@ -239,6 +253,11 @@ struct Notch: Equatable {
 
     func dismiss(_ l: Loose, _ exit: Loose.Exit, towards: SIMD2<Float>) {
         l.leave(calm ? .fade(t: 0) : .fold(exit, t: 0, dest: towards)); emit(.fold); awake = true
+    }
+    /// Crumples and drops into the Trash at `p`.
+    func bin(_ l: Loose, at p: SIMD2<Float>) {
+        drag = .none; l.bin = p
+        l.leave(calm ? .fade(t: 0) : .crumple(t: 0)); emit(.crumple); awake = true
     }
     func toss(_ l: Loose) { l.leave(calm ? .fade(t: 0) : .crumple(t: 0)); emit(.crumple); awake = true }
 
@@ -490,6 +509,7 @@ struct Notch: Equatable {
         needed = 1; sheetsOut = 0
         length.snap(max(4, lip))
         length.frequency = 2.5; length.damping = 0.95
+        linger = notch == nil ? 0 : 0.6
         zoom.target = restZoom
         bob.velocity += 95
         rebuildCloth()
@@ -530,8 +550,12 @@ struct Notch: Equatable {
             if s == nil, !opening || length.value < lip + 50 { grab = nil }
         } else if !scrolling {
             if notch != nil, sheetsOut == 0, tear == nil {
-                let to = lip + (hovering ? Stage.tabPeek : 0)
-                if to != length.target { length.target = to; length.frequency = 2.8; length.damping = 0.6 }
+                linger = hovering ? 0.45 : max(0, linger - dt)
+                let to = linger > 0 ? lip + Stage.tabPeek : Stage.hidden
+                if to != length.target {
+                    length.target = to
+                    length.frequency = linger > 0 ? 3.2 : 2.2; length.damping = linger > 0 ? 0.62 : 0.95
+                }
                 peeking = length.value < lip + Stage.tabPeek * 1.6
             }
             length.step(dt)
@@ -587,7 +611,7 @@ struct Notch: Equatable {
 
         let still: Bool
         if case .none = drag { still = true } else { still = false }
-        if still, !scrolling, !clothBusy, changing == nil, length.isSettled(), zoom.isSettled(0.0005), bob.isSettled(0.02), loose.allSatisfy(\.asleep) {
+        if still, !scrolling, !clothBusy, notch == nil || sheetsOut > 0 || hovering || linger <= 0, changing == nil, length.isSettled(), zoom.isSettled(0.0005), bob.isSettled(0.02), loose.allSatisfy(\.asleep) {
             length.snap(length.target); zoom.snap(zoom.target); bob.snap(0)
             if !isEmpty {
                 // Land exactly on the resting shape so text and pointer agree to the pixel.
@@ -737,8 +761,9 @@ struct Notch: Equatable {
         var hang = Part(xform: SIMD4(anchor.x, anchor.y, zoom.value, 0))
         hang.text = SIMD4(textTop, inkHeight, inkTexture != nil ? 1 : 0, Float(perforation))
         hang.cut = SIMD4(0, Float(perforation), 1e6, 0)
-        hang.roll = SIMD4(0.5, slotDrop / zoom.value, 0, 1)      // the slot shades the paper leaving it
         let L = length.value, a = axisY
+        // The slot shades the paper leaving it. A tab still inside casts no shadow outside.
+        hang.roll = SIMD4(0.5, slotDrop / zoom.value, smooth(Stage.tuck, Stage.tuck + 34, L) - 1, 1)
         if tear != nil {
             let edge = Float(perforation + sheetsOut), top = hanging
             hang.cut.z = top; hang.cut.w = edge
@@ -751,8 +776,10 @@ struct Notch: Equatable {
             var sp = hang; sp.cut = SIMD4(top, edge, 1e6, 0); sp.text.z = 0
             out.append(Draw(start: stub.0, count: stub.1, part: sp, texture: inkTexture))
         }
-        let g = clothMesh(m, cloth, extendTop: tear != nil)
-        out.append(Draw(start: g.0, count: g.1, part: hang, texture: inkTexture))
+        if L > Stage.hidden + 1 {
+            let g = clothMesh(m, cloth, extendTop: tear != nil)
+            out.append(Draw(start: g.0, count: g.1, part: hang, texture: inkTexture))
+        }
 
         let s = slotMesh(m, notch)
         var black = Part(xform: SIMD4(anchor.x, anchor.y, 1, 230))

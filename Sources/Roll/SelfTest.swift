@@ -12,6 +12,7 @@ import simd
     private let suite = "io.github.fffabs.roll.selftest"
 
     private let notch: Bool
+    private var binned = "", binnedName = ""
 
     init(out: String, notch: Bool) {
         self.notch = notch
@@ -24,6 +25,7 @@ import simd
         store.side = .left; store.sounds = false; store.notch = notch
         c = StageController(renderer: try! Renderer(), store: store)
         c.pasteboard = board
+        store.recycle = { [weak self] in self?.binned = (try? String(contentsOf: $0, encoding: .utf8)) ?? ""; self?.binnedName = $0.lastPathComponent }
         c.scriptedMouse = [900, 500]
     }
 
@@ -61,7 +63,8 @@ import simd
 
     func run() async {
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: c.panel, queue: .main) { _ in
-            print("note the test window lost the keyboard to another app; results after this may not count")
+            let who = NSWorkspace.shared.frontmostApplication?.localizedName ?? "nobody"
+            print("note the test window lost the keyboard (in front: \(who)); results after this may not count")
         }
         await rest()
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -70,6 +73,10 @@ import simd
         shot("1-idle")
         if notch {
             let mid = c.stage.toStage([0, -10])
+            check(c.stage.length.value <= Stage.hidden, "no paper shows until you reach for it")
+            check({ if case .none = c.stage.hit(mid) { return true }; return false }(), "the place below the notch is not in the way")
+            c.scriptedMouse = [c.stage.notch!.midX, c.stage.postY + 12]; c.trackMouse(); await rest(); shot("1-reached")
+            check(c.stage.paperRect.minY < CGFloat(c.stage.postY) - 25, "reaching the notch brings out a tab")
             check(c.stage.paperRect.width < CGFloat(c.stage.notch!.width), "the tab fits under the notch")
             check({ if case .roll = c.stage.hit(mid) { return true }; return false }(), "the tab can be grabbed")
             check({ if case .none = c.stage.hit(mid + [110, 0]) { return true }; return false }(), "the menu bar beside it is left alone")
@@ -122,6 +129,20 @@ import simd
         key("\u{7f}", 51); await wait(0.35); shot("5-crumpled"); await rest()
         check(s.loose.isEmpty, "⌫ tosses it")
 
+        // Dropped on the Trash. macOS runs the real drag, so this starts where the drop is reported.
+        c.toggle(); await rest(); c.ink.view.insertText("for: the bin/now", replacementRange: NSRange(location: 0, length: 0)); await rest()
+        key("\r", 36, .command); await rest()
+        if let l = s.loose.first {
+            let had = c.store.torn.count, f = c.panel.frame
+            mouse(.leftMouseDown, l.center - [0, 60]); mouse(.leftMouseDragged, [900, 200])
+            c.dropped(at: NSPoint(x: f.minX + 900, y: f.minY + 200), inTrash: false); await rest()
+            check(s.loose.count == 1 && binned.isEmpty, "let go elsewhere and it stays")
+            mouse(.leftMouseDown, l.center - [0, 60]); mouse(.leftMouseDragged, [1500, 30])
+            c.dropped(at: NSPoint(x: f.minX + 1500, y: f.minY + 30), inTrash: true); await wait(0.4); shot("5-binned"); await rest()
+            check(s.loose.isEmpty && binned == "for: the bin/now" && binnedName == "for the bin now.txt" , "dropping it on the Trash deletes it (\(binnedName))")
+            check(c.store.torn.count == had - 1, "and it is gone from Torn Sheets")
+        } else { check(false, "there is a sheet to bin") }
+
         c.toggle(); await rest(); key("x"); await wait(0.3)
         key("\r", 36, .command); await rest()
         check(s.loose.count == 1, "⌘↩ tears off")
@@ -129,10 +150,19 @@ import simd
         c.changeRoll(); await rest()
         check(notch || s.remaining == PaperSpec.sheetsPerRoll, "a new roll goes on")
         // The switch, with paper out, there and back.
-        c.toggle(); await rest(); c.set(notch: !notch); await rest()
-        check((s.notch != nil) == !notch && s.sheetsOut >= 1, "switching keeps the paper out"); shot("6-switched")
+        c.toggle(); await rest()
+        let ready = c.panel.isKeyWindow
+        c.set(notch: !notch); await rest()
+        // Blank paper rolls itself up whenever the keyboard goes elsewhere, so only judge that if it did not.
+        print("note blank paper: keyboard before \(ready), after \(c.panel.isKeyWindow), \(s.sheetsOut) out")
+        if s.sheetsOut == 0 { s.open(); c.panel.makeKey(); await rest() }
+        c.ink.view.insertText("still here", replacementRange: NSRange(location: 0, length: 0)); await rest()
+        c.set(notch: notch); await rest(); c.set(notch: !notch); await rest()
+        check((s.notch != nil) == !notch && s.sheetsOut >= 1 && c.ink.text.contains("still here"), "switching keeps written paper out"); shot("6-switched")
+        c.ink.view.selectAll(nil); c.ink.view.insertText("", replacementRange: c.ink.view.selectedRange())
         c.set(notch: notch); await rest(); s.close(); c.wake()
-        await rest()
+        c.scriptedMouse = [900, 500]; c.trackMouse(); await rest(); await rest()
+        if notch { check(s.length.value <= Stage.hidden, "the paper hides again") }
         check(c.panel.frame.width < 300 && !s.awake, "goes back to resting")
         UserDefaults.standard.removePersistentDomain(forName: suite)
         print(failures == 0 ? "all good" : "\(failures) failed"); exit(failures == 0 ? 0 : 1)

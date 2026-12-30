@@ -23,13 +23,15 @@ The app is signed and notarized by Apple.
 - **Copy, Save or Toss** the loose sheet (⌘C, ⌘S, ⌫), or leave it lying on the desktop.
 - **Esc** or a push upwards rolls it back up. ⌃⌥R opens and closes it from anywhere.
 - Drag the metal post to move the roll up or down the display.
-- **Pull From the Notch** in the menu swaps the roll and its holder for a tab of paper under the
-  notch. Point at it, pull, and the notch widens to let the sheet through. This paper never runs
-  out. On a display without a notch, Roll draws a small one.
+- **Delete** a loose sheet for good by dragging it onto the Trash in the Dock. The text goes there as
+  a file, so you can still put it back until you empty the Trash.
+- **Pull From the Notch** in the menu swaps the roll and its holder for paper hidden in the notch.
+  Point at the notch and a tab slides out; pull it, and the notch widens to let the sheet through.
+  This paper never runs out. On a display without a notch, Roll draws a small one.
 
 ![Paper coming out of the notch](docs/notch.png)
 
-Everything torn off is kept under *Torn Sheets* in the menu bar (last 30), in
+Everything else you tear off is kept under *Torn Sheets* in the menu bar (last 30), in
 `~/Library/Application Support/Roll/torn-sheets.json`. Nothing leaves your Mac.
 
 ## Build

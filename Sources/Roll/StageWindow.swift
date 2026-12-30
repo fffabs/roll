@@ -28,7 +28,7 @@ final class ControlsHost: NSHostingView<Controls> {
 }
 
 /// Receives the pointer and hosts the Metal layer.
-final class StageView: NSView, CALayerDelegate {
+final class StageView: NSView, CALayerDelegate, NSDraggingSource {
     weak var owner: StageController?
     let metal = CAMetalLayer()
 
@@ -58,6 +58,12 @@ final class StageView: NSView, CALayerDelegate {
     override func mouseDown(with e: NSEvent) { owner?.down(e) }
     override func mouseDragged(with e: NSEvent) { owner?.dragged(e) }
     override func mouseUp(with e: NSEvent) { owner?.up(e) }
+    // A loose sheet travels as a real drag, so the Trash in the Dock knows about it. It carries
+    // nothing other apps could accept; let go anywhere else and the sheet simply stays there.
+    func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { c == .outsideApplication ? .delete : [] }
+    func ignoreModifierKeys(for s: NSDraggingSession) -> Bool { true }
+    func draggingSession(_ s: NSDraggingSession, movedTo p: NSPoint) { owner?.carried(to: p) }
+    func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation o: NSDragOperation) { owner?.dropped(at: p, inTrash: o.contains(.delete)) }
     override func scrollWheel(with e: NSEvent) { owner?.scroll(e) }
     override func rightMouseDown(with e: NSEvent) { owner?.menu(e) }
     override func keyDown(with e: NSEvent) { if owner?.key(e) != true { super.keyDown(with: e) } }
@@ -173,7 +179,7 @@ final class StageView: NSView, CALayerDelegate {
         if let n = stage.notch { stage.postY = Float(f.height) - n.depth }
         else { stage.postY = max(lo, min(hi, Float(stage.usable.minY + stage.usable.height * store.height))) }
         // The slot has to cover the menu bar while it is wide.
-        panel.level = store.notch ? .statusBar : .floating
+        setLevel()
         stage.needed = ink.sheets
         expanded = nil
         fitWindow()
@@ -206,6 +212,12 @@ final class StageView: NSView, CALayerDelegate {
         view.metal.presentsWithTransaction = false
         CATransaction.commit()
         placeSubviews()
+    }
+
+    /// Above the menu bar at the notch, but below the Dock while a sheet is carried to the Trash.
+    private func setLevel() {
+        let want: NSWindow.Level = store.notch && !carrying ? .statusBar : .floating
+        if panel.level != want { panel.level = want }
     }
 
     /// Window origin in stage coordinates.
@@ -328,7 +340,7 @@ final class StageView: NSView, CALayerDelegate {
         if !onStrip, loose !== hovered { hovered = loose; redraw() }
         var held = false
         if case .none = stage.drag {} else { held = true }
-        let pass = !(over || onStrip || held) || scriptedMouse != nil
+        let pass = !(over || onStrip || held) || carrying || scriptedMouse != nil
         if panel.ignoresMouseEvents != pass { panel.ignoresMouseEvents = pass }
         if stage.hovering != onRoll { stage.hovering = onRoll; resume() }
         if over || held { updateCursor() }
@@ -367,7 +379,34 @@ final class StageView: NSView, CALayerDelegate {
         if case .loose(let l) = stage.hit(p) { fresh = l; panel.makeFirstResponder(view) } else { fresh = nil }
         stage.pointerDown(p); updateCursor(); resume()
     }
-    func dragged(_ e: NSEvent) { stage.pointerMoved(point(e)); resume() }
+    func dragged(_ e: NSEvent) {
+        stage.pointerMoved(point(e)); resume()
+        if case .loose = stage.drag, !carrying, scriptedMouse == nil { carry(e) }
+    }
+
+    /// True while macOS is running the drag of a loose sheet.
+    private(set) var carrying = false
+    private static let sheetType = NSPasteboard.PasteboardType("io.github.fffabs.roll.sheet")
+    private func carry(_ e: NSEvent) {
+        carrying = true
+        panel.ignoresMouseEvents = true; setLevel()           // the Dock has to be reachable
+        let i = NSPasteboardItem(); i.setString("sheet", forType: StageController.sheetType)
+        let d = NSDraggingItem(pasteboardWriter: i)
+        // The paper itself is the picture; the system needs one, so it gets an empty one.
+        let p = view.convert(e.locationInWindow, from: nil)
+        d.setDraggingFrame(NSRect(x: p.x, y: p.y, width: 1, height: 1), contents: NSImage(size: NSSize(width: 1, height: 1)))
+        let s = view.beginDraggingSession(with: [d], event: e, source: view)
+        s.animatesToStartingPositionsOnCancelOrFail = false
+    }
+    func carried(to p: NSPoint) { stage.pointerMoved(spot(p)); resume() }
+    func dropped(at p: NSPoint, inTrash: Bool) {
+        carrying = false; setLevel()
+        let q = spot(p)
+        if inTrash, case .loose(let l) = stage.drag {
+            store.trash(l.text); stage.bin(l, at: q); forget(l)
+        } else { stage.pointerUp(q) }
+        trackMouse(); resume()
+    }
     func up(_ e: NSEvent) {
         let p = point(e), wasMove: Bool
         if case .move = stage.drag { wasMove = true } else { wasMove = false }
@@ -530,8 +569,7 @@ final class StageView: NSView, CALayerDelegate {
         box.isExtensionHidden = false
         box.level = .modalPanel
         box.message = "Save this sheet as text, or as a picture of the paper."
-        let name = TornSheet(text: l.text, sheets: 1, pen: "", index: 0).title
-        box.nameFieldStringValue = name.components(separatedBy: CharacterSet(charactersIn: "/:\\\"")).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        box.nameFieldStringValue = TornSheet(text: l.text, sheets: 1, pen: "", index: 0).fileName
         NSApp.activate()
         box.begin { [weak self] r in
             guard let self else { return }

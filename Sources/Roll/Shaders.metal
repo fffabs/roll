@@ -9,7 +9,7 @@ struct Part  {
     float4 look;    // material, opacity, facet, extra shade
     float4 cut;     // low s, low perforation, high s, high perforation
     float4 text;    // s of text top, texture height, opacity, perforation of s = 0
-    float4 roll;    // roll shadow strength, y where it ends, tube radius, roll radius
+    float4 roll;    // roll shadow strength, y where it ends, tube radius (paper: shadow fade, -1...0), roll radius
 };
 
 constant float W = 248.0, H = 168.0;
@@ -235,7 +235,8 @@ vertex Raster shadowVertex(uint id [[vertex_id]], const device Vtx *v [[buffer(0
     return o;
 }
 fragment float shadowFragment(Raster in [[stage_in]], constant Part &p [[buffer(2)]]) {
-    return (p.look.x > 0.5 ? 1 : paperAlpha(in.us, p, 2)) * p.look.y;
+    float fade = p.look.x < 0.5 ? 1 + min(p.roll.z, 0.0) : 1;   // paper still inside the notch
+    return (p.look.x > 0.5 ? 1 : paperAlpha(in.us, p, 2)) * p.look.y * fade;
 }
 
 struct Quad { float4 clip [[position]]; float2 uv; };
