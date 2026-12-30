@@ -132,6 +132,7 @@ static float3 solid(float material, float3 N, float2 us, constant Part &p, float
         const float3 L = normalize(float3(-0.42, 0.74, 0.58));
         return card * ply * (0.48 + 0.62 * saturate(dot(N, L) * 0.8 + 0.3));
     }
+    if (material > 4.5) return float3(0);                    // the notch
     float depth = saturate(us.x / 46);                       // inside of the tube
     float top = 0.75 + 0.25 * sin(us.y);
     return card * mix(0.50, 0.05, sqrt(depth)) * top;

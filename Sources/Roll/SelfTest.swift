@@ -11,14 +11,17 @@ import simd
     private let board = NSPasteboard(name: .init("io.github.fffabs.roll.selftest"))
     private let suite = "io.github.fffabs.roll.selftest"
 
-    init(out: String) {
+    private let notch: Bool
+
+    init(out: String, notch: Bool) {
+        self.notch = notch
         self.out = URL(fileURLWithPath: out, isDirectory: true)
         try? FileManager.default.createDirectory(at: self.out, withIntermediateDirectories: true)
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("roll-selftest-\(ProcessInfo.processInfo.processIdentifier)")
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         UserDefaults.standard.removePersistentDomain(forName: suite)
         let store = Store(defaults: UserDefaults(suiteName: suite)!, folder: tmp)
-        store.side = .left; store.sounds = false
+        store.side = .left; store.sounds = false; store.notch = notch
         c = StageController(renderer: try! Renderer(), store: store)
         c.pasteboard = board
         c.scriptedMouse = [900, 500]
@@ -65,6 +68,12 @@ import simd
         let idle = c.panel.frame.size
         check(idle.width < 300 && !c.stage.awake, "rests in a small window (\(Int(idle.width))×\(Int(idle.height)))")
         shot("1-idle")
+        if notch {
+            let mid = c.stage.toStage([0, -10])
+            check(c.stage.paperRect.width < CGFloat(c.stage.notch!.width), "the tab fits under the notch")
+            check({ if case .roll = c.stage.hit(mid) { return true }; return false }(), "the tab can be grabbed")
+            check({ if case .none = c.stage.hit(mid + [110, 0]) { return true }; return false }(), "the menu bar beside it is left alone")
+        }
 
         let s = c.stage
         await drag(s.toStage([s.paperX + 120, -16]), [40, -190], 0.5)
@@ -95,7 +104,7 @@ import simd
 
         let out0 = s.sheetsOut, left = s.remaining
         await drag(s.toStage([s.paperX + 150, s.y(at: 20)]), [260, 10], 0.7)
-        check(s.loose.count == 1 && s.remaining == left - out0, "a sideways pull tears it off")
+        check(s.loose.count == 1 && s.remaining == (notch ? left : left - out0), "a sideways pull tears it off")
         check(c.ink.text.isEmpty, "the roll is blank again")
         await rest()
         check(c.controls.shown && c.controls.mode == .loose(blank: false), "Copy, Save and Toss are offered")
@@ -118,7 +127,11 @@ import simd
         check(s.loose.count == 1, "⌘↩ tears off")
         key("\u{7f}", 51); await rest()
         c.changeRoll(); await rest()
-        check(s.remaining == PaperSpec.sheetsPerRoll, "a new roll goes on")
+        check(notch || s.remaining == PaperSpec.sheetsPerRoll, "a new roll goes on")
+        // The switch, with paper out, there and back.
+        c.toggle(); await rest(); c.set(notch: !notch); await rest()
+        check((s.notch != nil) == !notch && s.sheetsOut >= 1, "switching keeps the paper out"); shot("6-switched")
+        c.set(notch: notch); await rest(); s.close(); c.wake()
         await rest()
         check(c.panel.frame.width < 300 && !s.awake, "goes back to resting")
         UserDefaults.standard.removePersistentDomain(forName: suite)

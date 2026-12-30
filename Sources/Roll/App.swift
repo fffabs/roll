@@ -45,9 +45,9 @@ import ServiceManagement
         i.keyEquivalent = key; i.keyEquivalentModifierMask = mods
         m.addItem(i)
     }
-    private func sub(_ m: NSMenu, _ title: String, _ build: (NSMenu) -> Void) {
+    private func sub(_ m: NSMenu, _ title: String, enabled: Bool = true, _ build: (NSMenu) -> Void) {
         let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""), s = NSMenu(title: title)
-        s.autoenablesItems = false; build(s); i.submenu = s; m.addItem(i)
+        s.autoenablesItems = false; build(s); i.submenu = s; i.isEnabled = enabled; m.addItem(i)
     }
 
     private func fill(_ m: NSMenu) {
@@ -63,21 +63,24 @@ import ServiceManagement
         }
         m.addItem(.separator())
         sub(m, "Pen") { s in for p in Pen.allCases { add(s, p.title, on: store.pen == p) { c.set(pen: p) } } }
-        sub(m, "Paper Hangs") { s in
+        add(m, "Pull From the Notch", on: store.notch) { [store] in c.set(notch: !store.notch) }
+        sub(m, "Paper Hangs", enabled: !store.notch) { s in
             add(s, "Over", on: store.hang == .over) { c.set(hang: .over) }
             add(s, "Under", on: store.hang == .under) { c.set(hang: .under) }
         }
-        sub(m, "Side of Display") { s in
+        sub(m, "Side of Display", enabled: !store.notch) { s in
             add(s, "Left", on: store.side == .left) { c.set(side: .left) }
             add(s, "Right", on: store.side == .right) { c.set(side: .right) }
         }
         add(m, "Sounds", on: store.sounds) { [store] in c.set(sounds: !store.sounds) }
         let login = SMAppService.mainApp.status == .enabled
         add(m, "Open at Login", on: login) { [weak self] in self?.setLogin(!login) }
-        m.addItem(.separator())
-        let n = c.stage.remaining
-        add(m, "Put On a New Roll", enabled: n < PaperSpec.sheetsPerRoll) { c.changeRoll() }
-        add(m, n == 0 ? "This roll is finished" : n == 1 ? "1 sheet left" : "\(n) sheets left", enabled: false) {}
+        if !store.notch {                                     // paper from the notch never runs out
+            m.addItem(.separator())
+            let n = c.stage.remaining
+            add(m, "Put On a New Roll", enabled: n < PaperSpec.sheetsPerRoll) { c.changeRoll() }
+            add(m, n == 0 ? "This roll is finished" : n == 1 ? "1 sheet left" : "\(n) sheets left", enabled: false) {}
+        }
         m.addItem(.separator())
         add(m, "Quit Roll", key: "q", mods: .command) { NSApp.terminate(nil) }
     }

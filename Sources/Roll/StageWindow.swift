@@ -149,14 +149,31 @@ final class StageView: NSView, CALayerDelegate {
 
     // MARK: Layout
 
-    private var screen: NSScreen { NSScreen.screens.first ?? NSScreen.main! }
+    /// The display with the menu bar. In notch mode, the one that has a notch if there is one.
+    private var screen: NSScreen {
+        let all = NSScreen.screens
+        return (store.notch ? all.first { $0.safeAreaInsets.top > 0 } : nil) ?? all.first ?? NSScreen.main!
+    }
+
+    private func notch(on s: NSScreen) -> Notch {
+        let w = s.frame.width
+        if s.safeAreaInsets.top > 0, let l = s.auxiliaryTopLeftArea?.width, let r = s.auxiliaryTopRightArea?.width, w - l - r > 40 {
+            return Notch(midX: Float(l + w - r) / 2, width: Float(w - l - r), depth: Float(s.safeAreaInsets.top))
+        }
+        // No notch here: hang a small black one from the menu bar.
+        return Notch(midX: Float(w / 2), width: 172, depth: Float(max(14, s.frame.maxY - s.visibleFrame.maxY)))
+    }
 
     private func relayout() {
         let s = screen, f = s.frame, v = s.visibleFrame
         stage.frame = CGRect(origin: .zero, size: f.size)
         stage.usable = CGRect(x: v.minX - f.minX, y: v.minY - f.minY, width: v.width, height: v.height)
         let lo = Float(stage.usable.minY) + 260, hi = Float(stage.usable.maxY) - 70
-        stage.postY = max(lo, min(hi, Float(stage.usable.minY + stage.usable.height * store.height)))
+        stage.notch = store.notch ? notch(on: s) : nil
+        if let n = stage.notch { stage.postY = Float(f.height) - n.depth }
+        else { stage.postY = max(lo, min(hi, Float(stage.usable.minY + stage.usable.height * store.height))) }
+        // The slot has to cover the menu bar while it is wide.
+        panel.level = store.notch ? .statusBar : .floating
         stage.needed = ink.sheets
         expanded = nil
         fitWindow()
@@ -166,7 +183,7 @@ final class StageView: NSView, CALayerDelegate {
     @objc private func accessibilityChanged() { stage.calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// The window covers the display only while something is going on. At rest it is a small patch
-    /// around the roll. Its outer top corner never moves, so the picture stays put while it resizes.
+    /// around the roll. Its outer top corner (or top middle, at the notch) never moves, so the picture stays put while it resizes.
     private func fitWindow() {
         let want = !stage.isIdle || controls.shown
         guard want != expanded else { return }
@@ -176,8 +193,9 @@ final class StageView: NSView, CALayerDelegate {
         if !want {
             let w: CGFloat = 200, bottom = max(0, CGFloat(stage.postY) - 110)
             r = CGRect(x: stage.isRight ? f.width - w : 0, y: bottom, width: w, height: f.height - bottom)
+            if let n = stage.notch { r.origin.x = CGFloat(n.midX) - 130; r.size.width = 260 }
         }
-        view.metal.contentsGravity = stage.isRight ? .topRight : .topLeft
+        view.metal.contentsGravity = stage.notch != nil ? .top : stage.isRight ? .topRight : .topLeft
         let scale = screen.backingScaleFactor
         CATransaction.begin(); CATransaction.setDisableActions(true)
         panel.setFrame(r.offsetBy(dx: f.minX, dy: f.minY), display: false)
@@ -545,6 +563,7 @@ final class StageView: NSView, CALayerDelegate {
     func set(pen: Pen) { store.pen = pen; ink.pen = pen; stage.needed = ink.sheets; stage.ensureRoom(); syncInk() }
     func set(side: Side) { store.side = side; stage.side = side; stage.reset(); expanded = nil; fitWindow(); wake() }
     func set(hang: Hang) { store.hang = hang; stage.hang = hang; stage.reset(); wake() }
+    func set(notch: Bool) { store.notch = notch; relayout(); stage.reset(); ink.restyle(); syncInk(); wake() }
     func set(sounds: Bool) { store.sounds = sounds; sound.enabled = sounds }
 
     /// First launch: the instructions are already written on the paper.

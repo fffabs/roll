@@ -6,6 +6,13 @@ import simd
 enum Side: String, CaseIterable { case right, left }
 enum Hang: String, CaseIterable { case over, under }
 
+/// The camera housing at the top of the display, or a stand-in for it on displays without one.
+struct Notch: Equatable {
+    var midX: Float
+    var width: Float
+    var depth: Float
+}
+
 /// Everything that exists on screen and how it moves. Knows nothing about windows.
 ///
 /// Stage coordinates are points on the display with y up. The roll itself lives in *roll space*:
@@ -28,6 +35,8 @@ enum Hang: String, CaseIterable { case over, under }
 
     static let gap: Float = 26, post: Float = 5, shear: Float = 0.32
     static let idleZoom: Float = 0.36, hoverZoom: Float = 0.40
+    /// At the notch only a tab of paper shows. It slides out a little to meet your hand.
+    static let tabZoom: Float = 0.56, tabPeek: Float = 16, tuck: Float = 10
 
     // Set by the window.
     var frame = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -35,6 +44,8 @@ enum Hang: String, CaseIterable { case over, under }
     var usable = CGRect(x: 0, y: 0, width: 1440, height: 870)
     var side = Side.right
     var hang = Hang.over
+    /// When set, paper comes out of the notch: no post, no roll, and it never runs out.
+    var notch: Notch?
     var calm = false
     var emit: (Event) -> Void = { _ in }
     /// Supplies text and ink for a sheet that is being torn off.
@@ -80,22 +91,26 @@ enum Hang: String, CaseIterable { case over, under }
 
     var isRight: Bool { side == .right }
     var inward: Float { isRight ? -1 : 1 }
-    var anchor: SIMD2<Float> { SIMD2(isRight ? Float(frame.width) : 0, postY) }
-    var isEmpty: Bool { remaining <= 0 }
+    /// Paper lies over the front of the roll. Never true at the notch, which has no roll.
+    private var isOver: Bool { notch == nil && hang == .over }
+    private var restZoom: Float { notch == nil ? Stage.idleZoom : Stage.tabZoom }
+    var anchor: SIMD2<Float> { if let notch { return SIMD2(notch.midX, postY) }; return SIMD2(isRight ? Float(frame.width) : 0, postY) }
+    var isEmpty: Bool { notch == nil && remaining <= 0 }
     var radius: Float { PaperSpec.radius(sheets: Float(remaining) - max(0, length.value - lip) / PaperSpec.sheet) }
     /// The tube hangs from the post, so its centre is a little lower.
-    var axisY: Float { -(PaperSpec.boreRadius - Stage.post) + bob.value }
+    /// At the notch this is where the paper disappears, a little way up inside.
+    var axisY: Float { (notch == nil ? -(PaperSpec.boreRadius - Stage.post) : Stage.tuck) + bob.value }
     private var k: Float { isRight ? Stage.shear : -Stage.shear }
     private var bodyX: Float { isRight ? -(Stage.gap + PaperSpec.width) : Stage.gap }
     /// Left edge of the hanging paper in roll space.
-    var paperX: Float { hang == .over ? bodyX : bodyX - 2 * k * radius }
-    private var paperZ: Float { hang == .over ? radius : -radius }
+    var paperX: Float { notch != nil ? -PaperSpec.width / 2 : isOver ? bodyX : bodyX - 2 * k * radius }
+    private var paperZ: Float { notch != nil ? 0 : isOver ? radius : -radius }
     /// Paper that always shows below the tear line.
-    var lip: Float { isEmpty ? 0 : hang == .over ? 40 : PaperSpec.radius(sheets: Float(remaining)) + 24 }
+    var lip: Float { isEmpty ? 0 : notch != nil ? 48 + Stage.tuck : hang == .over ? 40 : PaperSpec.radius(sheets: Float(remaining)) + 24 }
     /// Most sheets that fit on this display and are left on the roll.
     var limit: Int {
         let room = postY + axisY - lip - 14 - Float(usable.minY)
-        return max(0, min(PaperSpec.maxHanging, remaining, max(1, Int(room / PaperSpec.sheet))))
+        return max(0, min(PaperSpec.maxHanging, notch == nil ? remaining : .max, max(1, Int(room / PaperSpec.sheet))))
     }
     /// Paper coordinate of the first line of writing. While you pull, new paper slides in underneath
     /// the writing; when you roll up, the writing goes with the paper.
@@ -140,10 +155,16 @@ enum Hang: String, CaseIterable { case over, under }
         let cg = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
         if let l = loose.last(where: { $0.contains(p) }) { return .loose(l) }
         let q = toRoll(p)
+        if notch != nil, sheetsOut == 0 {
+            // Generous, and all the way up: throw the pointer at the notch and pull.
+            var r = paperRect.insetBy(dx: -10, dy: -12); r.size.height = max(r.height, frame.height - r.minY)
+            return r.contains(cg) ? .roll : .none
+        }
         if !isEmpty, paperRect.insetBy(dx: -6, dy: -8).contains(cg), sheetsOut > 0 || hang == .over {
             let s = q.y - y(at: 0)
             if sheetsOut > 0 { return .paper(u: clamp01((q.x - paperX) / PaperSpec.width), s: max(0, s)) }
         }
+        if notch != nil { return .none }
         if rollRect.insetBy(dx: -4, dy: -6).contains(cg) { return .roll }
         if sheetsOut == 0, !isEmpty, paperRect.insetBy(dx: -4, dy: -10).contains(cg) { return .roll }
         if metalRect.insetBy(dx: -3, dy: -3).contains(cg) || knobRect.contains(cg) { return .metal }
@@ -166,7 +187,7 @@ enum Hang: String, CaseIterable { case over, under }
         length.target = max(4, lip + Float(sheetsOut) * PaperSpec.sheet)
         length.frequency = sheetsOut == 0 ? 2.5 : 3.4
         length.damping = sheetsOut == 0 ? 0.95 : 0.68
-        zoom.target = sheetsOut > 0 ? 1 : Stage.idleZoom
+        zoom.target = sheetsOut > 0 ? 1 : restZoom
         awake = true
         if sheetsOut > 0 { emit(.opened(sheetsOut)) } else if was > 0 { emit(.closed) }
     }
@@ -186,12 +207,18 @@ enum Hang: String, CaseIterable { case over, under }
 
     /// After the roll was mounted differently.
     func reset() {
-        drag = .none; tear = nil; ghostHand = nil; tearHold = nil
+        drag = .none; tear = nil; ghostHand = nil; tearHold = nil; scrolling = false
+        if changing != nil {                                  // no time to watch it slide on
+            changing = nil; rollShift = .zero; rollAlpha = 1
+            remaining = PaperSpec.sheetsPerRoll; emit(.rollChanged)
+        }
+        sheetsOut = min(sheetsOut, limit)
+        zoom.target = sheetsOut > 0 ? 1 : restZoom
         length.snap(max(4, lip + Float(sheetsOut) * PaperSpec.sheet)); rebuildCloth(); awake = true
     }
 
     func changeRoll() {
-        guard changing == nil, tear == nil else { return }
+        guard notch == nil, changing == nil, tear == nil else { return }
         setSheets(0); changing = 0; awake = true
     }
 
@@ -302,7 +329,7 @@ enum Hang: String, CaseIterable { case over, under }
     }
 
     private func feedZoom(_ out: Float, wasOpen: Bool) {
-        zoom.target = wasOpen ? 1 : mix(Stage.idleZoom, 1, smooth(0, 90, out))
+        zoom.target = wasOpen ? 1 : mix(restZoom, 1, smooth(0, 90, out))
     }
 
     private func hashed(_ i: Int) -> Float { let v = sin(Float(i) * 91.7) * 4375.5; return v - v.rounded(.down) }
@@ -409,7 +436,7 @@ enum Hang: String, CaseIterable { case over, under }
         } }
         cloth.damping = 4
         cloth.step(dt)
-        if hang == .over { cloth.rest(against: axisY, radius: radius) }
+        if isOver { cloth.rest(against: axisY, radius: radius) }
 
         if after > before {
             bob.velocity -= 26
@@ -457,13 +484,13 @@ enum Hang: String, CaseIterable { case over, under }
         }
         add(l)
 
-        remaining = max(0, remaining - n)
+        if notch == nil { remaining = max(0, remaining - n) }
         perforation += n
         tear = nil; ghostHand = nil; tearHold = nil
         needed = 1; sheetsOut = 0
         length.snap(max(4, lip))
         length.frequency = 2.5; length.damping = 0.95
-        zoom.target = Stage.idleZoom
+        zoom.target = restZoom
         bob.velocity += 95
         rebuildCloth()
         cloth.impulse { s, _ in SIMD3(0, 0, 160 * (1 - s / 40)) }
@@ -488,7 +515,7 @@ enum Hang: String, CaseIterable { case over, under }
         pointerV += (v - pointerV) * (1 - exp(-28 * dt)); lastPointer = pointer
 
         let before = length.value
-        var dragging = false, sway: Float = 0, grab: (u: Float, s: Float)?
+        var dragging = false, peeking = false, sway: Float = 0, grab: (u: Float, s: Float)?
         if case .feed(let start, let l0, let opening, let u, let s) = drag {
             dragging = true
             let hi = lip + Float(limit) * PaperSpec.sheet
@@ -501,16 +528,23 @@ enum Hang: String, CaseIterable { case over, under }
             sway = 58 * tanh((pointer.x - start.x) / 150) * smooth(10, 80, length.value - lip)
             grab = (u, s ?? max(8, min(length.value - 30, (pointer.y - anchor.y) / zoom.value - y(at: 0))))
             if s == nil, !opening || length.value < lip + 50 { grab = nil }
-        } else if !scrolling { length.step(dt) }
+        } else if !scrolling {
+            if notch != nil, sheetsOut == 0, tear == nil {
+                let to = lip + (hovering ? Stage.tabPeek : 0)
+                if to != length.target { length.target = to; length.frequency = 2.8; length.damping = 0.6 }
+                peeking = length.value < lip + Stage.tabPeek * 1.6
+            }
+            length.step(dt)
+        }
         length.value = max(4, length.value)
-        if !dragging, sheetsOut == 0, !scrolling, tear == nil { zoom.target = changing != nil ? 0.62 : hovering ? Stage.hoverZoom : Stage.idleZoom }
+        if !dragging, sheetsOut == 0, !scrolling, tear == nil { zoom.target = notch != nil ? restZoom : changing != nil ? 0.62 : hovering ? Stage.hoverZoom : restZoom }
         zoom.step(dt); bob.step(dt)
 
         let dl = length.value - before
         if tear == nil {
             spin += dl / radius
             let sp = dl / dt
-            if abs(sp) > 30 { emit(.feed(speed: sp)) }
+            if abs(sp) > 30, !peeking { emit(.feed(speed: sp)) }
             let notch = Int(((length.value - lip) / PaperSpec.sheet).rounded(.down))
             if notch != notches { if dragging || scrolling { emit(.notch) }; notches = notch; bob.velocity -= 34 * (dl > 0 ? 1 : -1) }
         }
@@ -540,7 +574,7 @@ enum Hang: String, CaseIterable { case over, under }
             // After that the simulation bows out, so the paper truly comes to rest.
             if quiet < 1.25 { cloth.step(dt, iterations: quiet > 0.7 ? 2 : 9) }
             cloth.iron(26 * smooth(0.35, 1.5, quiet), dt: dt)
-            if hang == .over { cloth.rest(against: pin, radius: radius) }
+            if isOver { cloth.rest(against: pin, radius: radius) }
             clothBusy = quiet < 1.25 && (cloth.peakSpeed > 6 || cloth.deviation() > 0.35) || cloth.deviation() > 0.12
         }
 
@@ -627,6 +661,8 @@ enum Hang: String, CaseIterable { case over, under }
         let outer = (isRight ? bodyX + PaperSpec.width : bodyX) - k * R
         let sh = rollShift
 
+        if let notch { roll = notchPicture(m, notch); return Picture(groups: [roll, loosePicture(m)]) }
+
         // Post, wall plate and knob.
         let tip = inner + i * 15
         put(lathe(m, [[0, 24], [i * 3, 24], [i * 4.6, 23], [i * 5.4, 20.5], [i * 5.8, 12], [i * 7, 8], [i * 10, 5.6], [i * 12, 5]], segments: 56), part(.nickel))
@@ -691,13 +727,69 @@ enum Hang: String, CaseIterable { case over, under }
             for j in roll.indices where roll[j].part.look.x == 0 { roll[j].texture = inkTexture }
         }
 
+        return Picture(groups: [roll, loosePicture(m)])
+    }
+
+    /// Paper sliding out from behind the notch. The black stretches to let a full sheet through,
+    /// and at rest it hides exactly behind the real thing.
+    private func notchPicture(_ m: Mesh, _ notch: Notch) -> [Draw] {
+        var out: [Draw] = []
+        var hang = Part(xform: SIMD4(anchor.x, anchor.y, zoom.value, 0))
+        hang.text = SIMD4(textTop, inkHeight, inkTexture != nil ? 1 : 0, Float(perforation))
+        hang.cut = SIMD4(0, Float(perforation), 1e6, 0)
+        hang.roll = SIMD4(0.5, slotDrop / zoom.value, 0, 1)      // the slot shades the paper leaving it
+        let L = length.value, a = axisY
+        if tear != nil {
+            let edge = Float(perforation + sheetsOut), top = hanging
+            hang.cut.z = top; hang.cut.w = edge
+            let stub = m.grid(rows: 6, cols: Cloth.cols) { r, c in
+                let s = top - 6 + (L - top + 6) * Float(r) / 5, u = Cloth.u(c)
+                let lift = 5 * pow(clamp01(1 - (s - top) / 34), 2)
+                let p = self.place(L, u, pin: a, top: L)
+                return vertex(SIMD3(p.x, a - (L - s), p.z + lift - 0.6), u, simd_normalize(SIMD3(0, lift * 0.05, 1)), s)
+            }
+            var sp = hang; sp.cut = SIMD4(top, edge, 1e6, 0); sp.text.z = 0
+            out.append(Draw(start: stub.0, count: stub.1, part: sp, texture: inkTexture))
+        }
+        let g = clothMesh(m, cloth, extendTop: tear != nil)
+        out.append(Draw(start: g.0, count: g.1, part: hang, texture: inkTexture))
+
+        let s = slotMesh(m, notch)
+        var black = Part(xform: SIMD4(anchor.x, anchor.y, 1, 230))
+        black.look = SIMD4(Material.slot.rawValue, 1, 0, 1)
+        out.append(Draw(start: s.0, count: s.1, part: black, shadow: false))
+        return out
+    }
+
+    /// 0 at rest, 1 when the slot is as wide as it gets.
+    private var slotOpen: Float { smooth(Stage.tabZoom, 1, zoom.value) }
+    /// How far the slot reaches below the real notch, as a negative height.
+    private var slotDrop: Float { -5 * slotOpen }
+    /// Width of the black, in points on the display.
+    var slotWidth: Float { max((notch?.width ?? 0) - 1, PaperSpec.width * zoom.value + 26 * slotOpen) }
+
+    private func slotMesh(_ m: Mesh, _ notch: Notch) -> (Int, Int) {
+        let half = slotWidth / 2, low = slotDrop, high = notch.depth + 2
+        let r = 9 + 3 * slotOpen, flare = 7 * slotOpen
+        // Heights, dense around the rounded corners.
+        var ys: [Float] = (0...10).map { low + r * (1 - cos(Float($0) / 10 * .pi / 2)) }
+        ys += (0...8).map { notch.depth - 8 + 8 * Float($0) / 8 } + [high]
+        return m.grid(rows: ys.count, cols: 2) { i, c in
+            let y = ys[i], up = max(0, r - (y - low)), out = max(0, flare - (notch.depth - y))
+            var h = half - r + max(0, r * r - up * up).squareRoot()
+            if flare > 0.01 { let o = min(flare, out); h += flare - max(0, flare * flare - o * o).squareRoot() }
+            return vertex(SIMD3(c == 0 ? -h : h, y, 0), Float(c), SIMD3(0, 0, 1), 0)
+        }
+    }
+
+    private func loosePicture(_ m: Mesh) -> [Draw] {
         var sheets: [Draw] = []
         for (n, l) in loose.enumerated() {
             let p = l.part(xform: SIMD4(0, 0, 1, 260 + Float(n) * 160))
             let g = clothMesh(m, l.cloth, extendTop: true)
             sheets.append(Draw(start: g.0, count: g.1, part: p, texture: l.texture))
         }
-        return Picture(groups: [roll, sheets])
+        return sheets
     }
 }
 

@@ -16,7 +16,7 @@ struct Part {
     var roll = SIMD4<Float>(0, 0, 0, 0)
 }
 
-enum Material: Float { case paper = 0, nickel, wound, card, bore }
+enum Material: Float { case paper = 0, nickel, wound, card, bore, slot }
 
 struct Draw {
     var start: Int

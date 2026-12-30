@@ -25,12 +25,14 @@ struct TornSheet: Codable, Identifiable {
     /// Tests pass their own defaults and folder so they never touch your notes.
     init(defaults: UserDefaults = .standard, folder: URL? = nil) {
         d = defaults; self.folder = folder
-        d.register(defaults: ["side": Side.right.rawValue, "hang": Hang.over.rawValue, "pen": Pen.felt.rawValue, "sounds": true,
+        d.register(defaults: ["side": Side.right.rawValue, "hang": Hang.over.rawValue, "pen": Pen.felt.rawValue, "sounds": true, "notch": false,
                               "height": 0.86, "remaining": PaperSpec.sheetsPerRoll, "perforation": 1, "draft": ""])
     }
 
     var side: Side { get { Side(rawValue: d.string(forKey: "side") ?? "") ?? .right } set { d.set(newValue.rawValue, forKey: "side") } }
     var hang: Hang { get { Hang(rawValue: d.string(forKey: "hang") ?? "") ?? .over } set { d.set(newValue.rawValue, forKey: "hang") } }
+    /// Paper comes out of the notch instead of off a roll at the side.
+    var notch: Bool { get { d.bool(forKey: "notch") } set { d.set(newValue, forKey: "notch") } }
     var pen: Pen { get { Pen(rawValue: d.string(forKey: "pen") ?? "") ?? .felt } set { d.set(newValue.rawValue, forKey: "pen") } }
     var sounds: Bool { get { d.bool(forKey: "sounds") } set { d.set(newValue, forKey: "sounds") } }
     /// Height of the roll as a fraction of the usable display.

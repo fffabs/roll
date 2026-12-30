@@ -23,6 +23,11 @@ The app is signed and notarized by Apple.
 - **Copy, Save or Toss** the loose sheet (⌘C, ⌘S, ⌫), or leave it lying on the desktop.
 - **Esc** or a push upwards rolls it back up. ⌃⌥R opens and closes it from anywhere.
 - Drag the metal post to move the roll up or down the display.
+- **Pull From the Notch** in the menu swaps the roll and its holder for a tab of paper under the
+  notch. Point at it, pull, and the notch widens to let the sheet through. This paper never runs
+  out. On a display without a notch, Roll draws a small one.
+
+![Paper coming out of the notch](docs/notch.png)
 
 Everything torn off is kept under *Torn Sheets* in the menu bar (last 30), in
 `~/Library/Application Support/Roll/torn-sheets.json`. Nothing leaves your Mac.
@@ -35,7 +40,7 @@ You need Xcode with its Metal toolchain.
     scripts/release.sh          # signed and notarized zip, with your own Developer ID
     scripts/test.sh             # unit tests
     scripts/soak.sh             # random sessions without a window
-    build/Roll.app/Contents/MacOS/Roll --selftest /tmp/roll   # drives a real window for ~20 s
+    build/Roll.app/Contents/MacOS/Roll --selftest /tmp/roll   # drives a real window for ~20 s; add --notch
 
 ## Layout
 

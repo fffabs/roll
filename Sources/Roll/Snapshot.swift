@@ -12,6 +12,18 @@ import simd
         return ctx.makeImage()!
     }
 
+    /// A menu bar with a camera housing, to see how the paper sits against it.
+    static func menuBar(_ img: CGImage, _ n: Notch, _ rect: CGRect, _ scale: CGFloat) -> CGImage {
+        let ctx = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: 0, space: img.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        ctx.scaleBy(x: scale, y: scale); ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        let d = CGFloat(n.depth), w = CGFloat(n.width)
+        ctx.setFillColor(CGColor(gray: 1, alpha: 0.22)); ctx.fill(CGRect(x: 0, y: 760 - d, width: 900, height: d))
+        ctx.addPath(CGPath(roundedRect: CGRect(x: CGFloat(n.midX) - w / 2, y: 760 - d, width: w, height: d + 20), cornerWidth: 9, cornerHeight: 9, transform: nil))
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath()
+        return ctx.makeImage()!
+    }
+
     static func write(_ img: CGImage, _ path: String) {
         let rep = NSBitmapImageRep(cgImage: img)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
@@ -24,6 +36,8 @@ import simd
         stage.frame = CGRect(x: 0, y: 0, width: 900, height: 760); stage.usable = CGRect(x: 0, y: 10, width: 900, height: 740)
         stage.postY = 640
         let opts = Set(scene.split(separator: ",").map(String.init))
+        if opts.contains("notch") { stage.postY = 728; stage.notch = Notch(midX: 450, width: 185, depth: 32); stage.usable.size.height = 717; stage.reset() }
+        stage.hovering = opts.contains("hover")
         if opts.contains("left") { stage.side = .left }
         if opts.contains("under") { stage.hang = .under }
         if opts.contains("used") { stage.remaining = 14 }
@@ -60,9 +74,10 @@ import simd
             if let w = t("crumple") { stage.toss(l); run(w) }
         }
         let full = CGRect(x: 0, y: 0, width: 900, height: 760)
-        let rect = opts.contains("close") ? CGRect(x: stage.isRight ? 540 : 0, y: 440, width: 360, height: 280) : full
+        let rect = opts.contains("close") ? CGRect(x: stage.notch != nil ? 270 : stage.isRight ? 540 : 0, y: stage.notch != nil ? 480 : 440, width: 360, height: 280) : full
         let scale: CGFloat = opts.contains("close") ? 4 : 2
-        let bg = wallpaper(Int(rect.width * scale), Int(rect.height * scale))
+        var bg = wallpaper(Int(rect.width * scale), Int(rect.height * scale))
+        if let n = stage.notch { bg = menuBar(bg, n, rect, scale) }
         if let img = renderer.image(rect: rect, scale: scale, shadowSide: 1, castShadows: true, background: bg, { stage.picture($0) }) { Snapshot.write(img, path) }
     }
 
@@ -110,11 +125,14 @@ import simd
             let stage = Stage()
             stage.frame = CGRect(x: 0, y: 0, width: 1728, height: 1117); stage.usable = CGRect(x: 0, y: 60, width: 1728, height: 1020)
             stage.postY = rnd(400, 1000); stage.side = round % 2 == 0 ? .right : .left; stage.hang = round / 2 % 2 == 0 ? .over : .under
-            stage.remaining = Int(rnd(3, 60)); stage.reset()
-            var count = 0, had = stage.remaining
+            stage.remaining = Int(rnd(3, 60))
+            let holderY = stage.postY, top = Notch(midX: 864, width: 185, depth: 32)
+            func mount(_ atNotch: Bool) { stage.notch = atNotch ? top : nil; stage.postY = atNotch ? 1085 : holderY; stage.reset() }
+            mount(round % 3 == 2)
+            var count = 0, free = 0, had = stage.remaining
             // Opening a finished roll puts on a new one, which starts the count again.
-            stage.emit = { if case .tore(let l) = $0 { count += l.sheets } else if case .rollChanged = $0 { had = PaperSpec.sheetsPerRoll + count } }
-            func fail(_ why: String) { bad += 1; print("seed \(seed) round \(round) \(stage.side) \(stage.hang) left \(stage.remaining): \(why)") }
+            stage.emit = { if case .tore(let l) = $0 { if stage.notch == nil { count += l.sheets } else { free += l.sheets } } else if case .rollChanged = $0 { had = PaperSpec.sheetsPerRoll + count } }
+            func fail(_ why: String) { bad += 1; print("seed \(seed) round \(round) \(stage.notch != nil ? "notch" : "\(stage.side) \(stage.hang)") left \(stage.remaining): \(why)") }
             func rest(_ what: String) {
                 var t: Float = 0
                 while stage.awake, t < 6 { stage.advance(1 / 120); t += 1 / 120; steps += 2 }
@@ -137,10 +155,15 @@ import simd
             }
             if let l = stage.loose.last { hand(l.center + [40, 30], [rnd(-900, 900), rnd(-600, 600)], rnd(0.05, 0.6)); rest("throw") }
             stage.open(1); rest("reopen"); stage.tearOff(); stage.advance(0.05); rest("tear off")
-            torn += count
+            torn += count + free
             for (i, l) in stage.loose.enumerated() { i % 2 == 0 ? stage.toss(l) : stage.dismiss(l, .copy, towards: [800, 1100]) }
             rest("leave"); if !stage.loose.isEmpty { fail("sheet never left") }
-            stage.changeRoll(); rest("new roll")
+            stage.changeRoll(); if round % 2 == 0 { rest("new roll") } else { stage.advance(0.3) }
+            // Switching while paper is out, or while a roll is still sliding on.
+            if round % 4 < 2 { stage.open(2); rest("open again") }
+            mount(stage.notch == nil); rest("switch"); stage.open(1); rest("open after switch")
+            if !stage.isWritable { fail("not writable after switch") }
+            stage.close(); rest("close after switch"); if !stage.isIdle { fail("not idle after switch") }
         }
         let ms = -began.timeIntervalSinceNow * 1000
         print("seed \(seed): \(bad) problems, \(torn) sheets torn, slowest rest \(String(format: "%.1f", slowest)) s, \(String(format: "%.2f", ms / Double(steps))) ms per 1/240 s step")

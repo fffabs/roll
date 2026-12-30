@@ -14,7 +14,7 @@ MainActor.assumeIsolated {
     }
     if let i = args.firstIndex(of: "--selftest"), args.count > i + 1 {
         app.setActivationPolicy(.accessory)
-        let t = SelfTest(out: args[i + 1])
+        let t = SelfTest(out: args[i + 1], notch: args.contains("--notch"))
         DispatchQueue.main.async { Task { @MainActor in await t.run() } }
         withExtendedLifetime(t) { app.run() }
     }
